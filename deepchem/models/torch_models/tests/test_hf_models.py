@@ -364,3 +364,61 @@ def test_load_molformer_model_from_hf_checkpoint(tmpdir):
                                         from_hf_checkpoint=True)
     assert finetune_model.model.config.problem_type == 'regression'
     assert finetune_model.model.config.num_labels == 1
+
+
+def test_causal_lm_eos_not_masked():
+    """Test that causal_lm _prepare_batch masks only padding, not genuine EOS tokens."""
+    import numpy as np
+    import torch
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import WhitespaceSplit
+    from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
+    from deepchem.models.torch_models.hf_models import HuggingFaceModel
+
+    vocab = {"[UNK]": 0, "C": 1, "[EOS]": 2, "O": 3, "N": 4, "[PAD]": 5}
+    backend = Tokenizer(WordLevel(vocab=vocab, unk_token="[UNK]"))
+    backend.pre_tokenizer = WhitespaceSplit()
+    config = GPT2Config(
+        vocab_size=len(vocab),
+        n_embd=32,
+        n_layer=1,
+        n_head=2,
+        bos_token_id=2,
+        eos_token_id=2,
+        n_positions=32,
+    )
+    X = np.array(["C O N [EOS]", "C [EOS]"])
+
+    # Case 1: Shared PAD and EOS token ID (pad_token is None -> defaults to eos_token)
+    shared_tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=backend,
+        unk_token="[UNK]",
+        eos_token="[EOS]",
+    )
+    shared_model = HuggingFaceModel(
+        model=GPT2LMHeadModel(config),
+        tokenizer=shared_tokenizer,
+        task="causal_lm",
+        device=torch.device("cpu"),
+    )
+    inputs, _, _ = shared_model._prepare_batch(([X], None, None))
+    expected_shared = torch.tensor([[1, 3, 4, 2], [1, 2, -100, -100]])
+    assert torch.equal(inputs["labels"], expected_shared)
+
+    # Case 2: Distinct PAD and EOS token IDs
+    distinct_tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=backend,
+        unk_token="[UNK]",
+        eos_token="[EOS]",
+        pad_token="[PAD]",
+    )
+    distinct_model = HuggingFaceModel(
+        model=GPT2LMHeadModel(config),
+        tokenizer=distinct_tokenizer,
+        task="causal_lm",
+        device=torch.device("cpu"),
+    )
+    inputs_distinct, _, _ = distinct_model._prepare_batch(([X], None, None))
+    expected_distinct = torch.tensor([[1, 3, 4, 2], [1, 2, -100, -100]])
+    assert torch.equal(inputs_distinct["labels"], expected_distinct)

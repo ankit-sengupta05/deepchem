@@ -326,7 +326,7 @@ class HuggingFaceModel(TorchModel):
             input_ids = tokens['input_ids'].to(self.device)
             attention_mask = tokens['attention_mask'].to(self.device)
             labels = input_ids.clone()
-            labels[labels == self.tokenizer.pad_token_id] = -100
+            labels[attention_mask == 0] = -100
             inputs = {
                 'input_ids': input_ids,
                 'attention_mask': attention_mask,
